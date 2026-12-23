@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pet Point stock</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0f7a52">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Mukta:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* layout: one column, sticky tab bar at the bottom, one job per tab */
+:root{--bg:#f3f6f4;--card:#fff;--ink:#14231d;--mute:#5b6d65;--line:#d7e0db;--in:#0f7a52;--out:#b4521a;--count:#2456a6;--stock:#3d4a45;--bad:#b3261e;--accent:var(--in);
+--display:'Baloo 2',system-ui,sans-serif;--body:'Mukta',system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1714;--card:#18231f;--ink:#e8f0ec;--mute:#9bafa6;--line:#2b3a34;--in:#3fc18b;--out:#ee9459;--count:#7fabf0;--stock:#aebdb6;--bad:#ff8a80;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1714;--card:#18231f;--ink:#e8f0ec;--mute:#9bafa6;--line:#2b3a34;--in:#3fc18b;--out:#ee9459;--count:#7fabf0;--stock:#aebdb6;--bad:#ff8a80;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 var(--body)}
+body[data-tab="out"]{--accent:var(--out)}body[data-tab="count"]{--accent:var(--count)}body[data-tab="stock"]{--accent:var(--stock)}
+main{max-width:560px;margin:0 auto;padding:14px 16px 110px;display:flex;flex-direction:column;gap:12px}
+h1{font:800 30px/1.1 var(--display);margin:0;color:var(--accent)}
+h2{font:600 18px var(--display);margin:8px 0 0}
+p{margin:0}.mute{color:var(--mute);font-size:14px}
+input,button{font:inherit;color:inherit}
+input{width:100%;min-height:52px;padding:8px 14px;border:2px solid var(--line);border-radius:12px;background:var(--card);font-size:18px}
+input:focus,button:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+button{min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:6px 14px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--bg);font:800 20px var(--display);min-height:58px}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center}.row>input{flex:1;min-width:0}
+.chips{display:flex;gap:8px;flex-wrap:wrap}.chips button[aria-pressed="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 2px var(--accent);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.item.card{flex-direction:row}
+.item{display:flex;gap:10px;align-items:center;text-align:left;width:100%}
+.item .n{flex:1;min-width:0;overflow-wrap:anywhere}.item b{font:800 22px var(--display);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bad{color:var(--bad)}
+.qty input{text-align:center;font:800 30px var(--display);width:100%}.qty button{width:64px;min-height:58px;font-size:28px}
+.note{border-left:5px solid var(--bad);background:var(--card);padding:10px 12px;border-radius:8px}
+#toast{position:fixed;left:16px;right:16px;bottom:96px;max-width:528px;margin:0 auto;background:var(--ink);color:var(--bg);padding:12px 16px;border-radius:12px;display:none}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;justify-content:center;padding:6px 8px calc(6px + env(safe-area-inset-bottom))}
+nav button{flex:1;max-width:140px;border:0;background:none;font:600 15px var(--display);line-height:1.15;color:var(--mute)}
+nav button[aria-current="page"]{color:var(--accent);box-shadow:inset 0 3px 0 var(--accent);border-radius:0}
+video{width:100%;border-radius:12px;background:#000}
+[hidden]{display:none!important}
+</style>
+</head>
+<body data-tab="in">
+<main>
+<h1 id="title"></h1>
+<p id="status" class="note" role="status">Connecting… / जुड़ रहा है…</p>
+<section id="view"></section>
+</main>
+<div id="toast" role="status"></div>
+<nav id="nav"></nav>
+<script src="config.js"></script>
+<script>
+"use strict";
+const TABS={in:["Stock in","माल आया"],out:["Stock out","माल गया"],count:["Count","गिनती"],stock:["Stock","स्टॉक"]};
+const REASONS={in:[["purchase","Purchase / खरीद"],["custret","Customer return / वापसी"]],out:[["sale","Sale, dispatch / बिक्री"],["damage","Damaged, expired / खराब"],["vendret","Back to vendor / वेंडर को"]]};
+let items=[],byId={},tab="in",reason={in:"purchase",out:"sale"},picked=null,query="",filter="diff";
+let entries=[],ready=false,busy=false,pin="",who="",stopCam=null;const canWrite=true;
+const $=id=>document.getElementById(id);
+function el(tag,attrs,...kids){const e=document.createElement(tag);for(const k in attrs||{}){const v=attrs[k];if(k.startsWith("on"))e[k]=v;else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":v)}e.append(...kids.filter(k=>k!=null&&k!==false));return e}
+const dayOf=t=>{const d=new Date(t);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+let device;try{device=localStorage.getItem("pp-device")}catch(e){}
+if(!device){device=Math.random().toString(36).slice(2,8);try{localStorage.setItem("pp-device",device)}catch(e){}}
+try{who=localStorage.getItem("pp-name")||"";pin=localStorage.getItem("pp-pin")||""}catch(e){}
+async function call(fn,...args){
+  const res=await fetch(API_URL,{method:"POST",body:JSON.stringify({fn,args})});
+  const text=await res.text();let d;
+  try{d=JSON.parse(text)}catch(e){throw new Error("Google did not answer with data. Check the deployment is set to Anyone.")}
+  if(d.error)throw new Error(d.error);return d}
+function toast(msg){const t=$("toast");t.textContent=msg;t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",3500)}
+
+function compute(){
+  const all=[...entries].sort((a,b)=>a.at-b.at);
+  const s={};
+  for(const e of all){const r=s[e.sku]||(s[e.sku]={qty:0,counted:0,diff:0,moved:0});
+    if(e.type==="count"){r.diff=r.counted?e.qty-r.qty:0;r.qty=e.qty;r.counted=e.at}
+    else{r.qty+=e.type==="in"?e.qty:-e.qty;r.moved=e.at}}
+  return {all,s};
+}
+async function addEntry(it,type,qty,why){
+  if(busy)return;busy=true;
+  const e={id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),sku:it.id,type,qty,why:why||"",name:who,device};
+  toast("Saving… / सेव हो रहा है…");
+  try{entries=(await call("addEntry",pin,e)).entries;picked=null;query="";render();toast("Saved / सेव हो गया: "+qty+" × "+it.name.slice(0,40))}
+  catch(x){toast("NOT saved: "+x.message+" / सेव नहीं हुआ")}
+  busy=false;
+}
+
+function matches(q){q=q.trim().toLowerCase();if(!q)return[];
+  const exact=items.filter(i=>i.code===q||i.id.toLowerCase()===q);if(exact.length)return exact;
+  const words=q.split(/\s+/);return items.filter(i=>words.every(w=>i.hay.includes(w))).slice(0,25)}
+function itemButton(it,right,cls,onclick){return el("button",{class:"item card",type:"button",onclick},el("span",{class:"n"},it.name,el("br"),el("span",{class:"mute"},(it.code||it.id+" · no barcode")+" · "+it.cat)),right!=null&&el("b",{class:cls||""},String(right)))}
+function pick(it){picked=it;render();const q=$("qty");if(q)q.focus()}
+function searchBox(onResults){
+  const input=el("input",{id:"search",type:"search",placeholder:"Scan barcode or type name",autocomplete:"off","aria-label":"Scan barcode or type name",enterkeyhint:"search"});
+  input.value=query;
+  input.oninput=()=>{query=input.value;onResults()};
+  input.onkeydown=e=>{if(e.key==="Enter"){const m=matches(query);if(m.length===1)pick(m[0]);else if(!m.length&&query)toast("Not in the product list / सूची में नहीं है")}};
+  const cam=("BarcodeDetector" in window)&&navigator.mediaDevices&&el("button",{type:"button",onclick:scan},"📷 Scan");
+  return el("div",{class:"row"},input,cam);
+}
+async function scan(){
+  if(stopCam)return;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});
+    const v=el("video",{muted:true,playsinline:true}),close=el("button",{type:"button"},"Close camera");
+    const box=el("div",{class:"card"},v,close);$("view").prepend(box);v.srcObject=stream;await v.play();
+    const det=new BarcodeDetector();let on=true;
+    stopCam=()=>{on=false;stream.getTracks().forEach(t=>t.stop());box.remove();stopCam=null};close.onclick=stopCam;
+    while(on){const found=await det.detect(v).catch(()=>[]);if(found.length&&on){query=found[0].rawValue;stopCam();const m=matches(query);if(m.length===1)pick(m[0]);else{render();toast("Barcode not in the list: "+query)}break}await new Promise(r=>setTimeout(r,200))}
+  }catch(e){toast("Camera is not available here. Type the name or number.")}
+}
+function entryForm(it,st){
+  const isCount=tab==="count";
+  const q=el("input",{id:"qty",type:"number",inputmode:"numeric",min:"0",step:"1","aria-label":"Quantity",placeholder:"0"});
+  if(!isCount)q.value="1";
+  const bump=d=>{q.value=Math.max(isCount?0:1,(parseInt(q.value,10)||0)+d)};
+  const submit=()=>{const n=Number(q.value);
+    if(q.value===""||!Number.isInteger(n)||n<(isCount?0:1)||n>100000){toast("Enter a whole number / सही संख्या लिखें");q.focus();return}
+    addEntry(it,isCount?"count":tab,n,isCount?"":reason[tab])};
+  q.onkeydown=e=>{if(e.key==="Enter")submit()};
+  const today=isCount&&st&&st.counted&&dayOf(st.counted)===dayOf(Date.now());
+  return el("div",{class:"card"},
+    el("strong",null,it.name),el("span",{class:"mute"},it.code||it.id+" · no barcode"),
+    isCount&&el("p",{class:"mute"},today?"Already counted today. Your new total replaces it.":"Count every rack, then enter one total. / सब रैक गिनकर कुल लिखें"),
+    el("div",{class:"row qty"},el("button",{type:"button",onclick:()=>bump(-1),"aria-label":"Less"},"−"),q,el("button",{type:"button",onclick:()=>bump(1),"aria-label":"More"},"+")),
+    el("button",{class:"primary",type:"button",disabled:!ready||!canWrite,onclick:submit},isCount?"Save count / सेव करें":tab==="in"?"Add to stock / जोड़ें":"Take out / निकालें"),
+    el("button",{type:"button",onclick:()=>{picked=null;render()}},"Cancel / रद्द करें"));
+}
+function myToday(all){
+  const today=dayOf(Date.now()),mine=all.filter(e=>e.device===device&&dayOf(e.at)===today&&(tab==="count"?e.type==="count":e.type===tab)).reverse();
+  if(!mine.length)return el("p",{class:"mute"},"Nothing entered on this phone today. / आज अभी कुछ नहीं");
+  return el("div",{class:"card"},el("h2",null,"Entered today on this phone ("+mine.length+")"),...mine.slice(0,30).map(e=>{
+    const it=byId[e.sku],b=el("button",{type:"button"},"Remove");
+    b.onclick=async()=>{if(b.textContent==="Remove"){b.textContent="Tap again";setTimeout(()=>b.textContent="Remove",3000);return}
+      try{toast("Removing…");entries=(await call("removeEntry",pin,e.id,device)).entries;render();toast("Removed / हटा दिया")}catch(x){toast("Could not remove: "+x.message)}};
+    return el("div",{class:"item"},el("span",{class:"n"},(it?it.name:e.sku)),el("b",null,String(e.qty)),b)}));
+}
+function render(){
+  if(stopCam)stopCam();
+  document.body.dataset.tab=tab;
+  $("title").textContent=TABS[tab][0]+" · "+TABS[tab][1];
+  $("nav").replaceChildren(...Object.keys(TABS).map(k=>el("button",{type:"button","aria-current":k===tab?"page":false,onclick:()=>{tab=k;picked=null;query="";render()}},TABS[k][0],el("br"),TABS[k][1])));
+  const {all,s}=compute(),view=$("view"),out=[];view.style.cssText="display:flex;flex-direction:column;gap:12px";
+  if(!items.length){view.replaceChildren(el("p",{class:"mute"},"Loading products…"));return}
+  if(picked){view.replaceChildren(entryForm(picked,s[picked.id]));return}
+  if(REASONS[tab])out.push(el("div",{class:"chips"},...REASONS[tab].map(([k,label])=>el("button",{type:"button","aria-pressed":String(reason[tab]===k),onclick:()=>{reason[tab]=k;render()}},label))));
+  const results=el("div",{style:"display:flex;flex-direction:column;gap:8px"});
+  const show=()=>{
+    const m=matches(query),kids=[];
+    if(query.trim()){
+      if(!m.length)kids.push(el("p",{class:"note"},"Not in the product list. Ask for it to be added. / सूची में नहीं है"));
+      for(const it of m){const r=s[it.id];kids.push(itemButton(it,tab==="stock"?(r&&r.counted?r.qty:"—"):null,r&&r.qty<0?"bad":"",tab==="stock"?()=>{}:()=>pick(it)))}
+    }else if(tab==="count"){
+      const due=items.filter(i=>{const r=s[i.id];return r&&(!r.counted||dayOf(r.counted)!==dayOf(Date.now()))}).sort((a,b)=>(s[a.id].counted-s[b.id].counted)||(s[b.id].moved-s[a.id].moved)).slice(0,10);
+      kids.push(el("h2",null,"Count these today / आज गिनें"));
+      if(due.length)for(const it of due)kids.push(itemButton(it,null,"",()=>pick(it)));
+      else kids.push(el("p",{class:"mute"},"No items waiting. For the first full count, scan or search each item above."));
+      kids.push(myToday(all));
+    }else if(tab==="stock")stockList(s,kids);
+    else kids.push(myToday(all));
+    results.replaceChildren(...kids);
+  };
+  out.push(searchBox(show),results);view.replaceChildren(...out);show();
+}
+function stockList(s,kids){
+  const counted=items.filter(i=>s[i.id]&&s[i.id].counted),diff=counted.filter(i=>s[i.id].diff),neg=items.filter(i=>s[i.id]&&s[i.id].qty<0),uncounted=items.filter(i=>s[i.id]&&!s[i.id].counted);
+  const sets={diff:["Mismatch",diff],neg:["Below zero",neg],new:["Not counted yet",uncounted],all:["Counted stock",counted]};
+  kids.push(el("p",{class:"mute"},counted.length+" of "+items.length+" items counted so far."));
+  kids.push(el("div",{class:"chips"},...Object.entries(sets).map(([k,[label,list]])=>el("button",{type:"button","aria-pressed":String(filter===k),onclick:()=>{filter=k;render()}},label+" ("+list.length+")"))));
+  const list=sets[filter][1];
+  if(!list.length)kids.push(el("p",{class:"mute"},filter==="diff"?"No mismatches. A mismatch shows when a recount differs from the system figure.":"Nothing here yet."));
+  for(const it of list.slice(0,100)){const r=s[it.id];kids.push(itemButton(it,filter==="diff"?(r.diff>0?"+":"")+r.diff:r.qty,filter==="diff"||r.qty<0?"bad":"",()=>{}))}
+  if(list.length>100)kids.push(el("p",{class:"mute"},"Showing 100 of "+list.length+". Search to find the rest."));
+  const rows=items.filter(i=>s[i.id]);
+  if(rows.length)kids.push(el("button",{type:"button",onclick:async()=>{
+    const text=["SKU ID\tBarcode\tProduct\tStock\tLast counted\tLast difference",...rows.map(i=>{const r=s[i.id];return[i.id,i.code,i.name,r.qty,r.counted?dayOf(r.counted):"not counted",r.diff].join("\t")})].join("\n");
+    try{await navigator.clipboard.writeText(text);toast("Copied. Paste it into a sheet.")}catch(e){toast("Copy is blocked in this view.")}}},"Copy stock table for Excel / Sheets"));
+}
+function status(msg){const n=$("status");n.textContent=msg;n.hidden=!msg}
+function take(d){
+  if(d.products){items=d.products.map(([id,code,name,cat])=>({id,code,name,cat,hay:(name+" "+id+" "+code+" "+cat).toLowerCase()}));byId=Object.fromEntries(items.map(i=>[i.id,i]))}
+  entries=d.entries;ready=true;status("");
+}
+function ask(label,key){const input=el("input",{id:key,"aria-label":label,placeholder:label});
+  return new Promise(done=>{const go=()=>{const v=input.value.trim();if(!v)return;try{localStorage.setItem(key,v)}catch(e){}done(v)};
+    input.onkeydown=e=>{if(e.key==="Enter")go()};status("");
+    $("view").replaceChildren(el("div",{class:"card"},el("strong",null,label),input,el("button",{class:"primary",type:"button",onclick:go},"Start / शुरू करें")))})}
+async function load(){
+  status("Loading… / खुल रहा है…");
+  try{take(await call("getData",pin,true));render()}
+  catch(e){if(e.message==="PIN"){pin=await ask("Team PIN","pp-pin");return load()}
+    status("Cannot load stock: "+e.message);
+    $("view").replaceChildren(el("button",{type:"button",onclick:load},"Try again / फिर कोशिश करें"))}
+}
+async function start(){
+  $("title").textContent="Pet Point stock";
+  if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
+  if(!/^https:\/\/script\.google\.com\/.+\/exec$/.test(API_URL)){status("Setup needed: put your Google link (ending in /exec) in config.js, then upload the folder again.");return}
+  if(!who)who=await ask("Your name / आपका नाम","pp-name");
+  await load();
+  setInterval(async()=>{if(!ready||picked||busy||query||stopCam||document.hidden)return;try{take(await call("getData",pin,false));render()}catch(e){status("Not connected. Figures may be old.")}},60000);
+}
+start();
+</script>
+</body>
+</html>
